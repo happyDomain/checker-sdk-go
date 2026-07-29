@@ -1,0 +1,34 @@
+---
+kind: pipeline
+type: docker
+name: tests
+
+platform:
+  os: linux
+  arch: arm64
+
+steps:
+  - name: gofmt
+    image: golang:1
+    commands:
+      - test -z "$(gofmt -l .)" || (gofmt -l . && echo "run gofmt -w ." && exit 1)
+
+  - name: vet
+    image: golang:1
+    commands:
+      - go vet ./...
+
+  - name: test
+    image: golang:1
+    commands:
+      - go test -race -count=1 -coverprofile=coverage.out ./...
+      - go tool cover -func=coverage.out
+    environment:
+      CGO_ENABLED: 1
+
+trigger:
+  event:
+    - cron
+    - push
+    - pull_request
+    - tag
