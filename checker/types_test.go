@@ -98,11 +98,23 @@ func TestStatus_RoundTrip(t *testing.T) {
 }
 
 func TestStatus_String(t *testing.T) {
-	if got := StatusOK.String(); got != "OK" {
-		t.Errorf("StatusOK.String() = %q, want \"OK\"", got)
+	tests := []struct {
+		status Status
+		want   string
+	}{
+		{StatusUnknown, "UNKNOWN"},
+		{StatusOK, "OK"},
+		{StatusInfo, "INFO"},
+		{StatusWarn, "WARN"},
+		{StatusCrit, "CRIT"},
+		{StatusError, "ERROR"},
+		{Status(99), "Status(99)"},
+		{Status(-1), "Status(-1)"},
 	}
-	if got := Status(99).String(); got != "Status(99)" {
-		t.Errorf("Status(99).String() = %q, want \"Status(99)\"", got)
+	for _, tt := range tests {
+		if got := tt.status.String(); got != tt.want {
+			t.Errorf("Status(%d).String() = %q, want %q", int(tt.status), got, tt.want)
+		}
 	}
 }
 
@@ -154,6 +166,70 @@ func TestCheckerDefinition_BuildRulesInfo(t *testing.T) {
 	}
 	if d.RulesInfo[0].Name != "r1" || d.RulesInfo[0].Description != "desc1" {
 		t.Errorf("BuildRulesInfo: got %+v, want {Name:r1, Description:desc1}", d.RulesInfo[0])
+	}
+	if d.RulesInfo[0].Options != nil {
+		t.Errorf("BuildRulesInfo: Options = %+v, want nil for a rule without CheckRuleWithOptions", d.RulesInfo[0].Options)
+	}
+}
+
+// optionedRule implements CheckRuleWithOptions to exercise the per-rule
+// options documentation branch of BuildRulesInfo.
+type optionedRule struct {
+	dummyRule
+	opts CheckerOptionsDocumentation
+}
+
+func (r *optionedRule) Options() CheckerOptionsDocumentation { return r.opts }
+
+func TestCheckerDefinition_BuildRulesInfo_WithRuleOptions(t *testing.T) {
+	opts := CheckerOptionsDocumentation{
+		RunOpts: []CheckerOptionDocumentation{{Id: "timeout", Type: "number", Label: "Timeout"}},
+	}
+	d := &CheckerDefinition{
+		Rules: []CheckRule{
+			&dummyRule{name: "plain", desc: "no options"},
+			&optionedRule{dummyRule: dummyRule{name: "rich", desc: "has options"}, opts: opts},
+		},
+	}
+	d.BuildRulesInfo()
+	if len(d.RulesInfo) != 2 {
+		t.Fatalf("BuildRulesInfo: got %d rules, want 2", len(d.RulesInfo))
+	}
+	if d.RulesInfo[0].Options != nil {
+		t.Errorf("plain rule Options = %+v, want nil", d.RulesInfo[0].Options)
+	}
+	if d.RulesInfo[1].Options == nil {
+		t.Fatal("rule implementing CheckRuleWithOptions has nil Options")
+	}
+	if !reflect.DeepEqual(*d.RulesInfo[1].Options, opts) {
+		t.Errorf("rich rule Options = %+v, want %+v", *d.RulesInfo[1].Options, opts)
+	}
+	// Order must follow Rules, since the host pairs RulesInfo with Rules by name.
+	if d.RulesInfo[0].Name != "plain" || d.RulesInfo[1].Name != "rich" {
+		t.Errorf("RulesInfo order = [%q %q], want [plain rich]", d.RulesInfo[0].Name, d.RulesInfo[1].Name)
+	}
+}
+
+// TestCheckerDefinition_BuildRulesInfo_Idempotent guards against RulesInfo
+// accumulating duplicates: New() calls BuildRulesInfo, and a definition may
+// legitimately be reused across several Server instances.
+func TestCheckerDefinition_BuildRulesInfo_Idempotent(t *testing.T) {
+	d := &CheckerDefinition{Rules: []CheckRule{&dummyRule{name: "r1"}}}
+	d.BuildRulesInfo()
+	d.BuildRulesInfo()
+	if len(d.RulesInfo) != 1 {
+		t.Errorf("RulesInfo len after two BuildRulesInfo calls = %d, want 1", len(d.RulesInfo))
+	}
+}
+
+func TestCheckerDefinition_BuildRulesInfo_NoRules(t *testing.T) {
+	d := &CheckerDefinition{}
+	d.BuildRulesInfo()
+	if d.RulesInfo == nil {
+		t.Error("RulesInfo = nil after BuildRulesInfo, want an empty non-nil slice")
+	}
+	if len(d.RulesInfo) != 0 {
+		t.Errorf("RulesInfo len = %d, want 0", len(d.RulesInfo))
 	}
 }
 

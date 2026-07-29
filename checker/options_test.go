@@ -125,3 +125,65 @@ func TestGetBoolOption_WrongType(t *testing.T) {
 		t.Errorf("GetBoolOption wrong type = %v, want false", got)
 	}
 }
+
+// TestGetOption_UnmarshalableValue covers the json.Marshal failure branch:
+// a value that cannot be serialized at all (channel, func, …) must yield the
+// zero value and false rather than panic.
+func TestGetOption_UnmarshalableValue(t *testing.T) {
+	opts := CheckerOptions{"ch": make(chan int)}
+	got, ok := GetOption[string](opts, "ch")
+	if ok || got != "" {
+		t.Errorf("GetOption[string] on a channel = (%q, %v), want (\"\", false)", got, ok)
+	}
+}
+
+// TestGetOption_NilValue verifies that an explicitly nil option is reported
+// as present but yields the zero value: JSON "null" unmarshals into any type.
+func TestGetOption_NilValue(t *testing.T) {
+	opts := CheckerOptions{"key": nil}
+	got, ok := GetOption[string](opts, "key")
+	if !ok {
+		t.Errorf("GetOption[string] on a nil value = (%q, false), want ok=true", got)
+	}
+	if got != "" {
+		t.Errorf("GetOption[string] on a nil value = %q, want \"\"", got)
+	}
+}
+
+// TestGetFloatOption_MalformedJSONNumber covers the json.Number conversion
+// failure branch: a syntactically invalid number falls back to the default.
+func TestGetFloatOption_MalformedJSONNumber(t *testing.T) {
+	opts := CheckerOptions{"f": json.Number("not-a-number")}
+	if got := GetFloatOption(opts, "f", 7.5); got != 7.5 {
+		t.Errorf("GetFloatOption on a malformed json.Number = %v, want 7.5 (default)", got)
+	}
+}
+
+// TestGetIntOption_Truncates documents that GetIntOption truncates toward
+// zero rather than rounding, since it is a plain int() conversion.
+func TestGetIntOption_Truncates(t *testing.T) {
+	tests := []struct {
+		in   any
+		want int
+	}{
+		{3.9, 3},
+		{-3.9, -3},
+		{json.Number("4.99"), 4},
+	}
+	for _, tc := range tests {
+		opts := CheckerOptions{"i": tc.in}
+		if got := GetIntOption(opts, "i", 0); got != tc.want {
+			t.Errorf("GetIntOption(%v) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestGetFloatOption_IntValue guards a real-world trap: an option set
+// in-process as an untyped int constant is NOT a float64, so it falls back
+// to the default. Callers must pass float64 or json.Number.
+func TestGetFloatOption_IntValue(t *testing.T) {
+	opts := CheckerOptions{"f": 3}
+	if got := GetFloatOption(opts, "f", 1.5); got != 1.5 {
+		t.Errorf("GetFloatOption on an int value = %v, want 1.5 (default)", got)
+	}
+}

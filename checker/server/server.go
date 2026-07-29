@@ -43,8 +43,10 @@ const maxRequestBodySize = 1 << 20
 
 // loadSampleInterval is how often the background sampler updates the
 // exponentially weighted moving averages reported in HealthResponse.LoadAvg.
-// 5 seconds matches the Unix kernel's loadavg cadence.
-const loadSampleInterval = 5 * time.Second
+// 5 seconds matches the Unix kernel's loadavg cadence. It is a var rather
+// than a const only so tests can shorten it; the smoothing factors below are
+// derived from its initial value and are not recomputed if it changes.
+var loadSampleInterval = 5 * time.Second
 
 // shutdownTimeout bounds how long ListenAndServe waits for in-flight
 // requests to drain after receiving SIGINT or SIGTERM.

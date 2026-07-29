@@ -15,6 +15,7 @@
 package server
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -67,6 +68,52 @@ func TestNormalizeHealthcheckAddr(t *testing.T) {
 	for in, want := range cases {
 		if got := normalizeHealthcheckAddr(in); got != want {
 			t.Errorf("normalizeHealthcheckAddr(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestRunHealthcheck_InvalidAddr covers the address-parsing failure branch:
+// an addr with no port cannot be probed, and the error names the input.
+func TestRunHealthcheck_InvalidAddr(t *testing.T) {
+	err := runHealthcheck("no-port-here")
+	if err == nil {
+		t.Fatal("runHealthcheck on a portless addr = nil, want an error")
+	}
+	if !strings.Contains(err.Error(), "no-port-here") {
+		t.Errorf("error = %v, want it to quote the offending addr", err)
+	}
+}
+
+// TestRunHealthcheck_UnbuildableURL covers the request-construction failure
+// branch: a host with control characters yields an unparsable URL.
+func TestRunHealthcheck_UnbuildableURL(t *testing.T) {
+	if err := runHealthcheck("ho\x7fst:8080"); err == nil {
+		t.Fatal("runHealthcheck on an unparsable host = nil, want an error")
+	}
+}
+
+// TestRunHealthcheck_WildcardHost verifies a wildcard bind address is dialed
+// on the loopback interface: inside a container the probe and the server share
+// a network namespace, so 0.0.0.0 must resolve to "this process".
+func TestRunHealthcheck_WildcardHost(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" {
+			t.Errorf("probe requested %q, want /health", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("split test server addr: %v", err)
+	}
+
+	// httptest binds IPv4 loopback only, so the "[::]" form is left to
+	// TestNormalizeHealthcheckAddr.
+	for _, addr := range []string{"0.0.0.0:" + port, ":" + port} {
+		if err := runHealthcheck(addr); err != nil {
+			t.Errorf("runHealthcheck(%q) = %v, want nil", addr, err)
 		}
 	}
 }
