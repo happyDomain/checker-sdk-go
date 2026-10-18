@@ -41,7 +41,6 @@ func RegisterChecker(c *CheckerDefinition) {
 		log.Printf("Warning: checker %q is already registered; ignoring duplicate registration", c.ID)
 		return
 	}
-	log.Println("Registering new checker:", c.ID)
 	c.BuildRulesInfo()
 	checkerRegistry[c.ID] = c
 }
