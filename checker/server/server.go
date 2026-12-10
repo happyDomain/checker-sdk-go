@@ -112,15 +112,16 @@ type Server struct {
 	// closeOnce guarantees Close is idempotent.
 	closeOnce sync.Once
 
-	guard *netguard.Guard
+	guard     *netguard.Guard
+	resolvers []string
 }
 
 // New creates a new checker HTTP server backed by the given provider.
 // Additional endpoints are registered based on optional interfaces the provider implements.
 //
-// New stops the program if the outbound allow-list does not parse: a checker
-// running under a policy other than the one its operator wrote would be
-// worse than one that does not start.
+// New stops the program if the outbound allow-list or the default resolvers
+// do not parse: a checker running under a policy other than the one its
+// operator wrote would be worse than one that does not start.
 //
 // New also starts a background goroutine that samples the in-flight
 // request count every loadSampleInterval to compute the load averages
@@ -130,9 +131,14 @@ func New(provider checker.ObservationProvider) *Server {
 	if err != nil {
 		log.Fatalf("invalid outbound allow-list (-%s or %s): %v", outboundFlag, outboundEnv, err)
 	}
+	resolvers, err := defaultResolvers(defaultResolver.values, os.Getenv(resolverEnv))
+	if err != nil {
+		log.Fatalf("invalid default resolver (-%s or %s): %v", resolverFlag, resolverEnv, err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
 		guard:         guard,
+		resolvers:     resolvers,
 		provider:      provider,
 		startTime:     time.Now(),
 		cancelSampler: cancel,

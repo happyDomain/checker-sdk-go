@@ -120,6 +120,55 @@ HAPPYDOMAIN_OUTBOUND_ALLOWED_TARGET=10.0.0.53,192.168.1.0/24 ./checker-foo
 Built as a happyDomain plugin, a checker follows happyDomain's own
 `-outbound-allowed-target` list.
 
+## Recursive resolver
+
+A check that needs a recursive resolver, to find a zone's name servers or
+the addresses of a host, asks the one the context carries, through the
+`checker/resolver` package. Only that package links `github.com/miekg/dns`.
+
+```go
+r := resolver.FromContext(ctx)
+
+m := new(dns.Msg)
+m.SetQuestion("example.com.", dns.TypeSOA)
+resp, server, err := r.Exchange(ctx, m, 5*time.Second)
+
+// Or, for the standard library's lookups:
+nss, err := r.NetResolver(ctx, 5*time.Second).LookupNS(ctx, "example.com")
+```
+
+`Exchange` sets RD, tries each resolver in turn, and asks again over TCP
+when the answer is truncated. Like a stub resolver, it moves on to the next
+resolver on SERVFAIL, REFUSED or NOTIMP; when every resolver answers so, it
+returns the first of those answers rather than an error, so that a checker
+still sees the SERVFAIL of a validating resolver on a bogus zone. Every other
+setting (EDNS0, DO, CD) is up to the caller, on the message.
+
+The resolvers come from the host: `-default-resolver` or the
+`HAPPYDOMAIN_DEFAULT_RESOLVER` environment variable for a standalone checker,
+the ones a host passes with `resolver.WithContext` for a plugin. Both take IP
+addresses, port 53 by default, separated by commas. `WithContext` cannot
+report an invalid entry, which only fails when dialed: a host should check
+its setting with `resolver.Parse` when it starts. When none is set, the
+resolvers of `/etc/resolv.conf` are used (read again at most every 30
+seconds), and failing that `resolver.Fallback` (1.1.1.1).
+
+```bash
+HAPPYDOMAIN_DEFAULT_RESOLVER=127.0.0.53 ./checker-foo
+```
+
+The administrator chose those resolvers: they are reached without the guard,
+since they often listen on loopback. A checker that lets an option name its
+own resolver goes through `WithOption`, which applies the guard unless
+happyDomain certifies the option as an admin one:
+
+```go
+r, err := resolver.FromContext(ctx).WithOption(ctx, opts, "resolver")
+```
+
+A checker that trusts the AD bit should check `r.IsLocal()` first: from a
+remote resolver, that bit travels unauthenticated.
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

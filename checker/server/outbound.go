@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"git.happydns.org/checker-sdk-go/checker"
+	"git.happydns.org/checker-sdk-go/checker/resolver"
 	"git.happydns.org/netguard"
 )
 
@@ -100,9 +101,10 @@ func outboundGuard(flagValues []string, envValue string) (*netguard.Guard, error
 	return netguard.New("checker", "-"+outboundFlag+" or "+outboundEnv, entries)
 }
 
-// withGuard runs every request under the server's outbound policy. It applies
-// to all routes rather than to /collect alone: /check, ParseForm and any route
-// a checker registers dial on a user's behalf just the same.
+// withGuard runs every request under the server's outbound policy and with its
+// recursive resolvers. It applies to all routes rather than to /collect alone:
+// /check, ParseForm and any route a checker registers dial on a user's behalf
+// just the same.
 //
 // It also certifies no admin option, whatever the incoming context carried:
 // nothing in a request proves who chose its options, so a set an embedder's
@@ -113,6 +115,7 @@ func (s *Server) withGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := checker.WithGuard(r.Context(), s.guard)
 		ctx = checker.WithAdminOptions(ctx)
+		ctx = resolver.WithContext(ctx, s.resolvers)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
