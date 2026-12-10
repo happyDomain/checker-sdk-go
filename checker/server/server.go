@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"git.happydns.org/checker-sdk-go/checker"
+	"git.happydns.org/netguard"
 )
 
 // maxRequestBodySize is the maximum allowed size for incoming request bodies (1 MB).
@@ -110,17 +111,28 @@ type Server struct {
 
 	// closeOnce guarantees Close is idempotent.
 	closeOnce sync.Once
+
+	guard *netguard.Guard
 }
 
 // New creates a new checker HTTP server backed by the given provider.
 // Additional endpoints are registered based on optional interfaces the provider implements.
 //
+// New stops the program if the outbound allow-list does not parse: a checker
+// running under a policy other than the one its operator wrote would be
+// worse than one that does not start.
+//
 // New also starts a background goroutine that samples the in-flight
 // request count every loadSampleInterval to compute the load averages
 // reported on /health. Call Close to stop it.
 func New(provider checker.ObservationProvider) *Server {
+	guard, err := outboundGuard(outboundAllowedTarget.values, os.Getenv(outboundEnv))
+	if err != nil {
+		log.Fatalf("invalid outbound allow-list (-%s or %s): %v", outboundFlag, outboundEnv, err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{
+		guard:         guard,
 		provider:      provider,
 		startTime:     time.Now(),
 		cancelSampler: cancel,
@@ -159,8 +171,9 @@ func New(provider checker.ObservationProvider) *Server {
 
 // Handler returns the http.Handler for this server, allowing callers
 // to embed it in a custom server or add middleware.
+// The server's outbound guard always overrides one set by middleware.
 func (s *Server) Handler() http.Handler {
-	return requestLogger(s.mux)
+	return requestLogger(s.withGuard(s.mux))
 }
 
 // Handle registers an auxiliary handler on the server's mux. Must be called
@@ -198,7 +211,9 @@ func (s *Server) ListenAndServe(addr string) error {
 		os.Exit(0)
 	}
 
-	srv := &http.Server{Addr: addr, Handler: requestLogger(s.mux)}
+	log.Printf("checker outbound destinations: %s", s.guard.Describe())
+
+	srv := &http.Server{Addr: addr, Handler: s.Handler()}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)

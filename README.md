@@ -77,6 +77,49 @@ type CheckerInteractive interface {
 auto-fill (zone records, service payload, …), typically by issuing its
 own DNS queries from the human-supplied inputs.
 
+## Outbound connections
+
+A check connects to whatever the zone or the user points it at. To keep it
+from reaching services behind the firewall, dial through the guard the
+context carries:
+
+```go
+dialer := checker.GuardFromContext(ctx).Dialer(10 * time.Second)
+conn, err := dialer.DialContext(ctx, "tcp", target)
+```
+
+Without a guard in the context, `GuardFromContext` returns nil, which applies
+the default policy: public addresses only. The guard is a
+`git.happydns.org/netguard` `*Guard`, which also provides URL checks; its
+`guardhttp` subpackage provides an HTTP client.
+
+Guard every target, whatever option it comes from: admin options included.
+An admin option may be overridden by a user, and on a standalone checker
+`/collect` and `/check` take every option from whoever sends the request.
+
+The one exception is an admin option whose value happyDomain certifies as the
+one its administrator set, for a checker it loads as a plugin or builds in:
+
+```go
+client := guardhttp.Client(checker.GuardFromContext(ctx), 30*time.Second)
+if checker.IsAdminOption(ctx, "apiURL") {
+	client = &http.Client{Timeout: 30 * time.Second}
+}
+```
+
+A standalone checker never sees an option certified that way.
+
+To allow internal targets, such as a self-hosted API set in an admin option,
+list them, separated by commas, in `-outbound-allowed-target` or in the
+`HAPPYDOMAIN_OUTBOUND_ALLOWED_TARGET` environment variable:
+
+```bash
+HAPPYDOMAIN_OUTBOUND_ALLOWED_TARGET=10.0.0.53,192.168.1.0/24 ./checker-foo
+```
+
+Built as a happyDomain plugin, a checker follows happyDomain's own
+`-outbound-allowed-target` list.
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
